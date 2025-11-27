@@ -110,99 +110,135 @@ def apply_transform_to_mask(
     print(f"  Saved registered mask to: {output_mask_path}")
 
 
+def process_patient(patient_id, dataset_base):
+    """
+    Process a single patient: register time points 1 and 2 to baseline (time point 0).
+    
+    Args:
+        patient_id (str): Patient ID (e.g., "RHUH-0001")
+        dataset_base (str): Base path to the dataset
+    
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    print(f"\n{'='*70}")
+    print(f"Processing Patient: {patient_id}")
+    print(f"{'='*70}")
+    
+    # The "anchor" scan (baseline, time point 0)
+    fixed_scan = os.path.join(
+        dataset_base, patient_id, "0", f"{patient_id}_0_t1ce.nii.gz"
+    )
+    fixed_mask = os.path.join(
+        dataset_base, patient_id, "0", f"{patient_id}_0_segmentations.nii.gz"
+    )
+    
+    # Time point 1 (post-op or follow-up)
+    moving_scan_tp1 = os.path.join(
+        dataset_base, patient_id, "1", f"{patient_id}_1_t1ce.nii.gz"
+    )
+    moving_mask_tp1 = os.path.join(
+        dataset_base, patient_id, "1", f"{patient_id}_1_segmentations.nii.gz"
+    )
+    
+    # Time point 2 (final follow-up)
+    moving_scan_tp2 = os.path.join(
+        dataset_base, patient_id, "2", f"{patient_id}_2_t1ce.nii.gz"
+    )
+    moving_mask_tp2 = os.path.join(
+        dataset_base, patient_id, "2", f"{patient_id}_2_segmentations.nii.gz"
+    )
+    
+    # Define output directory for this patient
+    output_dir = os.path.join(dataset_base, patient_id, "registered")
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
+
+    output_scan_tp1 = os.path.join(output_dir, f"{patient_id}_1_t1ce_registered.nii.gz")
+    output_mask_tp1 = os.path.join(output_dir, f"{patient_id}_1_segmentations_registered.nii.gz")
+    
+    output_scan_tp2 = os.path.join(output_dir, f"{patient_id}_2_t1ce_registered.nii.gz")
+    output_mask_tp2 = os.path.join(output_dir, f"{patient_id}_2_segmentations_registered.nii.gz")
+    
+    # Check if all required files exist before running
+    required_files = [fixed_scan, fixed_mask, moving_scan_tp1, moving_mask_tp1, 
+                      moving_scan_tp2, moving_mask_tp2]
+    missing_files = [f for f in required_files if not os.path.exists(f)]
+    
+    if missing_files:
+        print(f"Error: Missing files for {patient_id}:")
+        for f in missing_files:
+            print(f"  - {f}")
+        return False
+    
+    try:
+        # --- Process Time Point 1 (TP1) ---
+        print("\n--- Processing Time Point 1 ---")
+        transform_tp1 = register_scans(
+            fixed_scan, moving_scan_tp1, output_scan_tp1
+        )
+        
+        # Apply the *same* transform to the TP1 MASK
+        apply_transform_to_mask(
+            moving_mask_tp1, fixed_scan, transform_tp1, output_mask_tp1
+        )
+
+        # --- Process Time Point 2 (TP2) ---
+        print("\n--- Processing Time Point 2 ---")
+        transform_tp2 = register_scans(
+            fixed_scan, moving_scan_tp2, output_scan_tp2
+        )
+        
+        # Apply the *same* transform to the TP2 MASK
+        apply_transform_to_mask(
+            moving_mask_tp2, fixed_scan, transform_tp2, output_mask_tp2
+        )
+        
+        print(f"\n--- Registration Complete for Patient {patient_id} ---")
+        print(f"Outputs saved to: {output_dir}")
+        return True
+
+    except Exception as e:
+        print(f"\nAn error occurred during registration for {patient_id}.")
+        print(f"Error details: {e}")
+        import traceback
+        traceback.print_exc()
+        return False
+
+
 # --- Main execution ---
 if __name__ == "__main__":
     
     # --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---
     # RHUH-GBM Dataset Configuration
-    # Testing with first patient (RHUH-0001) across time points (0, 1, 2)
+    # Processing first 3 patients across time points (0, 1, 2)
     # Modality: T1 Contrast Enhanced (t1ce) | Segmentations: segmentations
     # --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---
     
-    PATIENT_ID = "RHUH-0001"
     DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
+    PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
     
-    # The "anchor" scan (baseline, time point 0)
-    FIXED_SCAN = os.path.join(
-        DATASET_BASE, PATIENT_ID, "0", f"{PATIENT_ID}_0_t1ce.nii.gz"
-    )
-    FIXED_MASK = os.path.join(
-        DATASET_BASE, PATIENT_ID, "0", f"{PATIENT_ID}_0_segmentations.nii.gz"
-    )
-    
-    # Time point 1 (post-op or follow-up)
-    MOVING_SCAN_TP1 = os.path.join(
-        DATASET_BASE, PATIENT_ID, "1", f"{PATIENT_ID}_1_t1ce.nii.gz"
-    )
-    MOVING_MASK_TP1 = os.path.join(
-        DATASET_BASE, PATIENT_ID, "1", f"{PATIENT_ID}_1_segmentations.nii.gz"
-    )
-    
-    # Time point 2 (final follow-up)
-    MOVING_SCAN_TP2 = os.path.join(
-        DATASET_BASE, PATIENT_ID, "2", f"{PATIENT_ID}_2_t1ce.nii.gz"
-    )
-    MOVING_MASK_TP2 = os.path.join(
-        DATASET_BASE, PATIENT_ID, "2", f"{PATIENT_ID}_2_segmentations.nii.gz"
-    )
-    
-    # Define output directory for this patient
-    OUTPUT_DIR = os.path.join(DATASET_BASE, PATIENT_ID, "registered")
-    if not os.path.exists(OUTPUT_DIR):
-        os.makedirs(OUTPUT_DIR)
-
-    OUTPUT_SCAN_TP1 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_1_t1ce_registered.nii.gz")
-    OUTPUT_MASK_TP1 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_1_segmentations_registered.nii.gz")
-    
-    OUTPUT_SCAN_TP2 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_2_t1ce_registered.nii.gz")
-    OUTPUT_MASK_TP2 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_2_segmentations_registered.nii.gz")
-    
-    print(f"Patient: {PATIENT_ID}")
     print(f"Dataset base: {DATASET_BASE}")
-    print(f"Output directory: {OUTPUT_DIR}\n")
+    print(f"Patients to process: {PATIENT_IDS}\n")
     
-    # --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---
+    # Track results
+    results = {"success": [], "failed": []}
     
-    # Check if all required files exist before running
-    required_files = [FIXED_SCAN, FIXED_MASK, MOVING_SCAN_TP1, MOVING_MASK_TP1, 
-                      MOVING_SCAN_TP2, MOVING_MASK_TP2]
-    missing_files = [f for f in required_files if not os.path.exists(f)]
+    for patient_id in PATIENT_IDS:
+        success = process_patient(patient_id, DATASET_BASE)
+        if success:
+            results["success"].append(patient_id)
+        else:
+            results["failed"].append(patient_id)
     
-    if missing_files:
-        print("Error: Missing files:")
-        for f in missing_files:
-            print(f"  - {f}")
-        print("\nPlease verify the RHUH-GBM dataset structure and paths.")
-    else:
-        try:
-            # --- Process Time Point 1 (TP1) ---
-            print("\n--- Processing Time Point 1 ---")
-            transform_tp1 = register_scans(
-                FIXED_SCAN, MOVING_SCAN_TP1, OUTPUT_SCAN_TP1
-            )
-            
-            # Apply the *same* transform to the TP1 MASK
-            apply_transform_to_mask(
-                MOVING_MASK_TP1, FIXED_SCAN, transform_tp1, OUTPUT_MASK_TP1
-            )
-
-            # --- Process Time Point 2 (TP2) ---
-            print("\n--- Processing Time Point 2 ---")
-            transform_tp2 = register_scans(
-                FIXED_SCAN, MOVING_SCAN_TP2, OUTPUT_SCAN_TP2
-            )
-            
-            # Apply the *same* transform to the TP2 MASK
-            apply_transform_to_mask(
-                MOVING_MASK_TP2, FIXED_SCAN, transform_tp2, OUTPUT_MASK_TP2
-            )
-            
-            print(f"\n--- Registration Complete for Patient {PATIENT_ID} ---")
-            print(f"Outputs saved to: {OUTPUT_DIR}")
-
-        except Exception as e:
-            print(f"\nAn error occurred during registration.")
-            print(f"Error details: {e}")
-            import traceback
-            traceback.print_exc()
-            print("\nPlease ensure SimpleITK is installed: pip install SimpleITK")
+    # Print summary
+    print("\n" + "="*70)
+    print("REGISTRATION SUMMARY")
+    print("="*70)
+    print(f"Successfully processed: {len(results['success'])}/{len(PATIENT_IDS)}")
+    for p in results["success"]:
+        print(f"  ✓ {p}")
+    if results["failed"]:
+        print(f"\nFailed: {len(results['failed'])}/{len(PATIENT_IDS)}")
+        for p in results["failed"]:
+            print(f"  ✗ {p}")

@@ -113,80 +113,114 @@ def visualize_registration(
         plt.savefig(output_image_path, dpi=150, bbox_inches='tight')
         print(f"  Saved visualization to: {output_image_path}")
     
-    plt.show()
+    plt.close(fig)  # Close figure to free memory when processing multiple patients
+
+
+def visualize_patient(patient_id, dataset_base):
+    """
+    Visualize registration results for a single patient.
+    
+    Args:
+        patient_id (str): Patient ID (e.g., "RHUH-0001")
+        dataset_base (str): Base path to the dataset
+    
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    print(f"\n{'='*70}")
+    print(f"Visualizing Patient: {patient_id}")
+    print(f"{'='*70}")
+    
+    output_dir = os.path.join(dataset_base, patient_id, "registered")
+    viz_dir = os.path.join(dataset_base, patient_id, "visualizations")
+    
+    # Create visualization directory
+    if not os.path.exists(viz_dir):
+        os.makedirs(viz_dir)
+    
+    # Baseline (fixed) images
+    fixed_scan = os.path.join(dataset_base, patient_id, "0", f"{patient_id}_0_t1ce.nii.gz")
+    fixed_mask = os.path.join(dataset_base, patient_id, "0", f"{patient_id}_0_segmentations.nii.gz")
+    
+    success = True
+    
+    # --- Visualize Time Point 1 ---
+    print("\n--- Time Point 1 ---")
+    moving_scan_tp1 = os.path.join(dataset_base, patient_id, "1", f"{patient_id}_1_t1ce.nii.gz")
+    moving_mask_tp1 = os.path.join(dataset_base, patient_id, "1", f"{patient_id}_1_segmentations.nii.gz")
+    output_scan_tp1 = os.path.join(output_dir, f"{patient_id}_1_t1ce_registered.nii.gz")
+    output_mask_tp1 = os.path.join(output_dir, f"{patient_id}_1_segmentations_registered.nii.gz")
+    viz_tp1 = os.path.join(viz_dir, f"{patient_id}_TP1_registration_comparison.png")
+    
+    required_tp1 = [fixed_scan, fixed_mask, moving_scan_tp1, moving_mask_tp1, 
+                    output_scan_tp1, output_mask_tp1]
+    
+    if all(os.path.exists(f) for f in required_tp1):
+        visualize_registration(
+            fixed_scan, moving_scan_tp1, output_scan_tp1,
+            moving_mask_tp1, output_mask_tp1,
+            f"{patient_id}: Baseline (TP0) ← Time Point 1",
+            viz_tp1
+        )
+    else:
+        print(f"  Missing files for TP1 visualization.")
+        success = False
+    
+    # --- Visualize Time Point 2 ---
+    print("\n--- Time Point 2 ---")
+    moving_scan_tp2 = os.path.join(dataset_base, patient_id, "2", f"{patient_id}_2_t1ce.nii.gz")
+    moving_mask_tp2 = os.path.join(dataset_base, patient_id, "2", f"{patient_id}_2_segmentations.nii.gz")
+    output_scan_tp2 = os.path.join(output_dir, f"{patient_id}_2_t1ce_registered.nii.gz")
+    output_mask_tp2 = os.path.join(output_dir, f"{patient_id}_2_segmentations_registered.nii.gz")
+    viz_tp2 = os.path.join(viz_dir, f"{patient_id}_TP2_registration_comparison.png")
+    
+    required_tp2 = [fixed_scan, fixed_mask, moving_scan_tp2, moving_mask_tp2,
+                    output_scan_tp2, output_mask_tp2]
+    
+    if all(os.path.exists(f) for f in required_tp2):
+        visualize_registration(
+            fixed_scan, moving_scan_tp2, output_scan_tp2,
+            moving_mask_tp2, output_mask_tp2,
+            f"{patient_id}: Baseline (TP0) ← Time Point 2",
+            viz_tp2
+        )
+    else:
+        print(f"  Missing files for TP2 visualization.")
+        success = False
+    
+    if success:
+        print(f"\nVisualizations saved to: {viz_dir}")
+    
+    return success
+
 
 # --- Main execution ---
 if __name__ == "__main__":
     
-    PATIENT_ID = "RHUH-0001"
     DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
-    OUTPUT_DIR = os.path.join(DATASET_BASE, PATIENT_ID, "registered")
-    VIZ_DIR = os.path.join(DATASET_BASE, PATIENT_ID, "visualizations")
+    PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
     
-    # Create visualization directory
-    if not os.path.exists(VIZ_DIR):
-        os.makedirs(VIZ_DIR)
+    print(f"Dataset base: {DATASET_BASE}")
+    print(f"Patients to visualize: {PATIENT_IDS}")
     
-    # Baseline (fixed) images
-    FIXED_SCAN = os.path.join(DATASET_BASE, PATIENT_ID, "0", f"{PATIENT_ID}_0_t1ce.nii.gz")
-    FIXED_MASK = os.path.join(DATASET_BASE, PATIENT_ID, "0", f"{PATIENT_ID}_0_segmentations.nii.gz")
+    # Track results
+    results = {"success": [], "failed": []}
     
-    print(f"Patient: {PATIENT_ID}")
-    print(f"Output directory: {OUTPUT_DIR}")
-    print(f"Visualization directory: {VIZ_DIR}")
+    for patient_id in PATIENT_IDS:
+        success = visualize_patient(patient_id, DATASET_BASE)
+        if success:
+            results["success"].append(patient_id)
+        else:
+            results["failed"].append(patient_id)
     
-    # --- Visualize Time Point 1 ---
+    # Print summary
     print("\n" + "="*70)
-    print("TIME POINT 1 REGISTRATION")
+    print("VISUALIZATION SUMMARY")
     print("="*70)
-    
-    MOVING_SCAN_TP1 = os.path.join(DATASET_BASE, PATIENT_ID, "1", f"{PATIENT_ID}_1_t1ce.nii.gz")
-    MOVING_MASK_TP1 = os.path.join(DATASET_BASE, PATIENT_ID, "1", f"{PATIENT_ID}_1_segmentations.nii.gz")
-    OUTPUT_SCAN_TP1 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_1_t1ce_registered.nii.gz")
-    OUTPUT_MASK_TP1 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_1_segmentations_registered.nii.gz")
-    VIZ_TP1 = os.path.join(VIZ_DIR, f"{PATIENT_ID}_TP1_registration_comparison.png")
-    
-    # Check files exist
-    if all(os.path.exists(f) for f in [FIXED_SCAN, FIXED_MASK, MOVING_SCAN_TP1, MOVING_MASK_TP1, 
-                                        OUTPUT_SCAN_TP1, OUTPUT_MASK_TP1]):
-        visualize_registration(
-            FIXED_SCAN,
-            MOVING_SCAN_TP1,
-            OUTPUT_SCAN_TP1,
-            MOVING_MASK_TP1,
-            OUTPUT_MASK_TP1,
-            f"{PATIENT_ID}: Baseline (TP0) ← Time Point 1",
-            VIZ_TP1
-        )
-    else:
-        print("Missing files for TP1 visualization.")
-    
-    # --- Visualize Time Point 2 ---
-    print("\n" + "="*70)
-    print("TIME POINT 2 REGISTRATION")
-    print("="*70)
-    
-    MOVING_SCAN_TP2 = os.path.join(DATASET_BASE, PATIENT_ID, "2", f"{PATIENT_ID}_2_t1ce.nii.gz")
-    MOVING_MASK_TP2 = os.path.join(DATASET_BASE, PATIENT_ID, "2", f"{PATIENT_ID}_2_segmentations.nii.gz")
-    OUTPUT_SCAN_TP2 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_2_t1ce_registered.nii.gz")
-    OUTPUT_MASK_TP2 = os.path.join(OUTPUT_DIR, f"{PATIENT_ID}_2_segmentations_registered.nii.gz")
-    VIZ_TP2 = os.path.join(VIZ_DIR, f"{PATIENT_ID}_TP2_registration_comparison.png")
-    
-    if all(os.path.exists(f) for f in [FIXED_SCAN, FIXED_MASK, MOVING_SCAN_TP2, MOVING_MASK_TP2,
-                                        OUTPUT_SCAN_TP2, OUTPUT_MASK_TP2]):
-        visualize_registration(
-            FIXED_SCAN,
-            MOVING_SCAN_TP2,
-            OUTPUT_SCAN_TP2,
-            MOVING_MASK_TP2,
-            OUTPUT_MASK_TP2,
-            f"{PATIENT_ID}: Baseline (TP0) ← Time Point 2",
-            VIZ_TP2
-        )
-    else:
-        print("Missing files for TP2 visualization.")
-    
-    print("\n" + "="*70)
-    print("Visualization Complete!")
-    print(f"Images saved to: {VIZ_DIR}")
-    print("="*70)
+    print(f"Successfully visualized: {len(results['success'])}/{len(PATIENT_IDS)}")
+    for p in results["success"]:
+        print(f"  ✓ {p}")
+    if results["failed"]:
+        print(f"\nFailed/Incomplete: {len(results['failed'])}/{len(PATIENT_IDS)}")
+        for p in results["failed"]:
+            print(f"  ✗ {p}")
