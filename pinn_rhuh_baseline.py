@@ -1,5 +1,6 @@
 # pinn_rhuh_baseline.py
-#
+# proof of concept model
+
 # Baseline Fisher–KPP PINN for RHUH-GBM patient RHUH-0001.
 # Uses:
 #   - TP0 segmentations as baseline
