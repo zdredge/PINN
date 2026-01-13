@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
 # Import shared constants from data preparation module
-from dataset_preparation import (
+from data_analysis.dataset_preparation import (
     TIME_POINT_LABELS,
     DEFAULT_TIME_DAYS,
     DENSITY_MAPPING,
