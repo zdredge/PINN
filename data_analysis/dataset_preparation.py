@@ -26,8 +26,13 @@ TIME_POINT_LABELS = {
     90: "Follow-up (recurrence)"
 }
 
-# Default time points (days since baseline)
-DEFAULT_TIME_DAYS = (0, 30, 90)  # Tuple to avoid mutable default argument issues TODO: update per patient
+# Default time points (days since baseline) - includes pre-op
+DEFAULT_TIME_DAYS = (0, 30, 90)  # TODO: update per patient
+
+# Post-operative time points (days since surgery) - for recurrence modeling
+# Uses post-op scan as t=0, follow-up as t=60
+# TODO: update per patient
+POSTOP_TIME_DAYS = (0, 60)
 
 # RHUH-GBM segmentation labels
 SEGMENTATION_LABELS = {
@@ -73,28 +78,34 @@ class GliomaPINNDataset(Dataset):
     """
     Dataset for PINN training on glioma growth modeling.
     
+    Designed for patient-specific models - each dataset contains
+    data from a single patient's timepoints.
+    
     Provides:
     - Spatial coordinates (x, y, z)
     - Temporal coordinates (t)
     - Tumor cell density (u) derived from segmentation
     """
     
-    def __init__(self, patient_data_list):
+    def __init__(self, patient_data):
         """
         Args:
-            patient_data_list: List of dicts with patient data
+            patient_data: Dict with single patient's data containing:
+                - 'patient_id': str
+                - 'timepoints': list of timepoint dicts
         """
+        self.patient_id = patient_data['patient_id']
         self.coords = []  # (x, y, z, t)
         self.tumor_density = []  # u(x, y, z, t)
         
-        for patient_data in patient_data_list:
-            self._process_patient(patient_data)
+        # Process all timepoints for this patient
+        self._process_patient(patient_data)
         
-        # Stack all data
+        # Stack timepoints (within single patient)
         self.coords = np.vstack(self.coords).astype(np.float32)
         self.tumor_density = np.concatenate(self.tumor_density).astype(np.float32)
         
-        print(f"Dataset created with {len(self.coords)} points")
+        print(f"Dataset created for {self.patient_id} with {len(self.coords)} points")
     
     def _process_patient(self, patient_data):
         """Process a single patient's time series."""
@@ -103,7 +114,7 @@ class GliomaPINNDataset(Dataset):
                 tp_data['scan_path'],
                 tp_data['mask_path'],
                 tp_data['time'],
-                sample_ratio=0.1  # Sample 10% of points to manage memory
+                sample_ratio=0.1  # Sample 10% of (healthy) points to manage memory - possibly a tuning point
             )
             self.coords.append(coords)
             self.tumor_density.append(density)
@@ -141,7 +152,7 @@ class GliomaPINNDataset(Dataset):
         y_phys = y_coords * spacing[1] + origin[1]
         x_phys = x_coords * spacing[2] + origin[2]
         
-        # Flatten everything
+        # Flatten everything for processing
         x_flat = x_phys.flatten()
         y_flat = y_phys.flatten()
         z_flat = z_phys.flatten()
@@ -185,7 +196,7 @@ class GliomaPINNDataset(Dataset):
         )
 
 
-def load_patient_data(patient_id, dataset_base, time_days=None):
+def load_patient_data(patient_id, dataset_base, time_days=None, include_preop=False):
     """
     Load registered scans for a patient.
     
@@ -193,38 +204,69 @@ def load_patient_data(patient_id, dataset_base, time_days=None):
         patient_id: Patient ID string
         dataset_base: Base path to dataset
         time_days: Sequence of time values (in days) for each time point.
-                   Defaults to DEFAULT_TIME_DAYS if None.
+                   For post-op only: defaults to POSTOP_TIME_DAYS (0, 60)
+                   For all scans: defaults to DEFAULT_TIME_DAYS (0, 30, 90)
+        include_preop: If True, include pre-operative scan (3 timepoints).
+                       If False, only post-op scans for recurrence modeling (2 timepoints).
     
     Returns:
         dict with patient data structure
     """
-    if time_days is None:
-        time_days = DEFAULT_TIME_DAYS
     patient_dir = os.path.join(dataset_base, patient_id)
     registered_dir = os.path.join(patient_dir, "registered")
     
     timepoints = []
     
-    # Time point 0 (baseline - original location, no registration needed)
-    timepoints.append({
-        'time': time_days[0],
-        'scan_path': os.path.join(patient_dir, "0", f"{patient_id}_0_t1ce.nii.gz"),
-        'mask_path': os.path.join(patient_dir, "0", f"{patient_id}_0_segmentations.nii.gz")
-    })
-    
-    # Time point 1 (registered to baseline)
-    timepoints.append({
-        'time': time_days[1],
-        'scan_path': os.path.join(registered_dir, f"{patient_id}_1_t1ce_registered.nii.gz"),
-        'mask_path': os.path.join(registered_dir, f"{patient_id}_1_segmentations_registered.nii.gz")
-    })
-    
-    # Time point 2 (registered to baseline)
-    timepoints.append({
-        'time': time_days[2],
-        'scan_path': os.path.join(registered_dir, f"{patient_id}_2_t1ce_registered.nii.gz"),
-        'mask_path': os.path.join(registered_dir, f"{patient_id}_2_segmentations_registered.nii.gz")
-    })
+    if include_preop:
+        # Full timeline including pre-operative
+        if time_days is None:
+            time_days = DEFAULT_TIME_DAYS
+        
+        if len(time_days) != 3:
+            raise ValueError(f"Pre-op loading requires 3 time points, got {len(time_days)}")
+        
+        # Time point 0 (baseline - original location, no registration needed)
+        timepoints.append({
+            'time': time_days[0],
+            'scan_path': os.path.join(patient_dir, "0", f"{patient_id}_0_t1ce.nii.gz"),
+            'mask_path': os.path.join(patient_dir, "0", f"{patient_id}_0_segmentations.nii.gz")
+        })
+        
+        # Time point 1 (registered to baseline)
+        timepoints.append({
+            'time': time_days[1],
+            'scan_path': os.path.join(registered_dir, f"{patient_id}_1_t1ce_registered.nii.gz"),
+            'mask_path': os.path.join(registered_dir, f"{patient_id}_1_segmentations_registered.nii.gz")
+        })
+        
+        # Time point 2 (registered to baseline)
+        timepoints.append({
+            'time': time_days[2],
+            'scan_path': os.path.join(registered_dir, f"{patient_id}_2_t1ce_registered.nii.gz"),
+            'mask_path': os.path.join(registered_dir, f"{patient_id}_2_segmentations_registered.nii.gz")
+        })
+    else:
+        # Post-operative only (for recurrence modeling)
+        # Surgery creates a discontinuity that violates PDE assumptions
+        if time_days is None:
+            time_days = POSTOP_TIME_DAYS
+        
+        if len(time_days) != 2:
+            raise ValueError(f"Post-op loading requires 2 time points, got {len(time_days)}")
+        
+        # Post-operative scan → t=0 (initial condition)
+        timepoints.append({
+            'time': time_days[0],
+            'scan_path': os.path.join(registered_dir, f"{patient_id}_1_t1ce_registered.nii.gz"),
+            'mask_path': os.path.join(registered_dir, f"{patient_id}_1_segmentations_registered.nii.gz")
+        })
+        
+        # Follow-up scan → t=60 (observation)
+        timepoints.append({
+            'time': time_days[1],
+            'scan_path': os.path.join(registered_dir, f"{patient_id}_2_t1ce_registered.nii.gz"),
+            'mask_path': os.path.join(registered_dir, f"{patient_id}_2_segmentations_registered.nii.gz")
+        })
     
     return {
         'patient_id': patient_id,
@@ -232,50 +274,55 @@ def load_patient_data(patient_id, dataset_base, time_days=None):
     }
 
 
-def prepare_pinn_data(dataset_base, patient_ids, time_days=None, batch_size=4096):
+def prepare_pinn_data(dataset_base, patient_ids, time_days=None, batch_size=4096, include_preop=False):
     """
-    Prepare complete dataset for PINN training.
+    Prepare patient-specific datasets for PINN training.
+    
+    Creates separate datasets and dataloaders for each patient,
+    enabling patient-specific model training.
     
     Args:
         dataset_base: Base path to dataset
         patient_ids: List of patient IDs to include
-        time_days: Time values for each time point. Defaults to DEFAULT_TIME_DAYS.
+        time_days: Time values for each time point.
+                   Defaults to POSTOP_TIME_DAYS if include_preop=False,
+                   DEFAULT_TIME_DAYS if include_preop=True.
         batch_size: Batch size for DataLoader
+        include_preop: Whether to include pre-operative scan
     
     Returns:
-        DataLoader for training
+        Dict mapping patient_id -> (dataloader, dataset)
     """
     if time_days is None:
-        time_days = DEFAULT_TIME_DAYS
-    patient_data_list = []
+        time_days = DEFAULT_TIME_DAYS if include_preop else POSTOP_TIME_DAYS
+    
+    patient_datasets = {}
     
     for pid in patient_ids:
         try:
-            data = load_patient_data(pid, dataset_base, time_days)
+            data = load_patient_data(pid, dataset_base, time_days, include_preop=include_preop)
             # Verify files exist
             all_exist = all(
                 os.path.exists(tp['scan_path']) and os.path.exists(tp['mask_path'])
                 for tp in data['timepoints']
             )
             if all_exist:
-                patient_data_list.append(data)
-                print(f"✓ Loaded data for {pid}")
+                dataset = GliomaPINNDataset(data)
+                dataloader = DataLoader(
+                    dataset,
+                    batch_size=batch_size,
+                    shuffle=True,
+                    num_workers=0,
+                    pin_memory=True
+                )
+                patient_datasets[pid] = (dataloader, dataset)
+                print(f"✓ Prepared dataset for {pid}")
             else:
                 print(f"✗ Missing files for {pid}")
         except Exception as e:
             print(f"✗ Error loading {pid}: {e}")
     
-    dataset = GliomaPINNDataset(patient_data_list)
-    
-    dataloader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=0,
-        pin_memory=True
-    )
-    
-    return dataloader, dataset
+    return patient_datasets
 
 
 def get_collocation_points(domain_bounds, n_points=10000, device='cpu'):
@@ -306,7 +353,7 @@ def get_collocation_points(domain_bounds, n_points=10000, device='cpu'):
 
 # --- Main execution example ---
 if __name__ == "__main__":
-    from visualize_dataset import (
+    from data_analysis.visualize_dataset import (
         visualize_dataset, visualize_single_timepoint, 
         visualize_scan_vs_density, print_dataset_summary,
         generate_all_visualizations
@@ -315,22 +362,25 @@ if __name__ == "__main__":
     DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
     PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
     
-    # Time points in clinical trajectory:
-    # - t=0: Pre-operative scan (tumor before surgery)
-    # - t=30: Post-operative scan (after surgical resection, minimal residual)
-    # - t=90: Follow-up scan (potential recurrence/progression)
-    TIME_DAYS = [0, 30, 90]
+    # Use post-operative scans only for recurrence modeling
+    INCLUDE_PREOP = False
+    TIME_DAYS = list(POSTOP_TIME_DAYS)  # (0, 60) days
     
-    print("Preparing PINN training data...")
+    print("="*60)
+    print("PINN Dataset Preparation")
+    print("="*60)
+    print(f"\nMode: {'Full timeline' if INCLUDE_PREOP else 'Post-op recurrence modeling'}")
+    print(f"Time points: {TIME_DAYS} days")
+    print(f"Patients: {PATIENT_IDS}")
     
-    # Process each patient individually for visualization
+    # Process each patient individually
     for pid in PATIENT_IDS:
         print(f"\n{'='*60}")
         print(f"Processing {pid}")
         print('='*60)
         
         try:
-            data = load_patient_data(pid, DATASET_BASE, TIME_DAYS)
+            data = load_patient_data(pid, DATASET_BASE, TIME_DAYS, include_preop=INCLUDE_PREOP)
             
             # Check if all files exist
             all_exist = all(
@@ -340,13 +390,28 @@ if __name__ == "__main__":
             
             if not all_exist:
                 print(f"✗ Missing files for {pid}, skipping...")
+                for tp in data['timepoints']:
+                    scan_exists = os.path.exists(tp['scan_path'])
+                    mask_exists = os.path.exists(tp['mask_path'])
+                    print(f"  t={tp['time']}: scan={'✓' if scan_exists else '✗'}, mask={'✓' if mask_exists else '✗'}")
                 continue
             
-            # Create dataset for this patient only
-            patient_dataset = GliomaPINNDataset([data])
+            print(f"✓ All files found for {pid}")
             
-            # Generate all visualizations for this patient
-            generate_all_visualizations(pid, DATASET_BASE, patient_dataset, TIME_DAYS)
+            # Create patient-specific dataset
+            patient_dataset = GliomaPINNDataset(data)
+            
+            # Print dataset statistics
+            print(f"\nDataset Statistics for {pid}:")
+            print(f"  Total points: {len(patient_dataset):,}")
+            print(f"  Coords shape: {patient_dataset.coords.shape}")
+            print(f"  Density range: [{patient_dataset.tumor_density.min():.3f}, {patient_dataset.tumor_density.max():.3f}]")
+            print(f"  Time range: [{patient_dataset.coords[:, 3].min():.0f}, {patient_dataset.coords[:, 3].max():.0f}] days")
+            print(f"  Memory usage: {patient_dataset.coords.nbytes / 1e6:.2f} MB (coords) + {patient_dataset.tumor_density.nbytes / 1e6:.2f} MB (density)")
             
         except Exception as e:
             print(f"✗ Error processing {pid}: {e}")
+    
+    print(f"\n{'='*60}")
+    print("Dataset preparation complete!")
+    print("="*60)
