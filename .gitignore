@@ -1,2 +1,46 @@
-/.venv
-/RHUH-GBM
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Dataset (large medical imaging data)
+RHUH-GBM/
+
+# Model checkpoints (large binary files)
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+
+# Generated outputs
+results/
+*.png
+*.jpg
+*.jpeg
+*.gif
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
