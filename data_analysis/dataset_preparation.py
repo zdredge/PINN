@@ -9,6 +9,7 @@ For visualization functions, see visualize_dataset.py
 """
 
 import numpy as np
+import pandas as pd
 import SimpleITK as sitk
 import torch
 from torch.utils.data import Dataset, DataLoader
@@ -55,6 +56,115 @@ DENSITY_MAPPING = {
 def get_time_label(time_value):
     """Get clinical annotation for a time point."""
     return TIME_POINT_LABELS.get(time_value, f"t={time_value} days")
+
+
+# =============================================================================
+# Clinical Data Helpers
+# =============================================================================
+
+# Path to clinical data CSV
+CLINICAL_DATA_CSV = "./RHUH-GBM/clinical_data_TCIA_RHUH-GBM.csv"
+
+# Post-op scan is within 72 hours of surgery
+# We assume midpoint: 36 hours = 1.5 days, rounded to 1 day for simplicity
+POSTOP_SCAN_DELAY_DAYS = 1
+
+
+def get_patient_clinical_data(patient_id, csv_path=None):
+    """
+    Get clinical data for a patient from the CSV.
+    
+    Args:
+        patient_id: Patient ID string (e.g., "RHUH-0001")
+        csv_path: Path to clinical data CSV (defaults to CLINICAL_DATA_CSV)
+        
+    Returns:
+        dict with keys:
+            - 'pfs': Progression Free Survival in days (from earliest imaging)
+            - 'days_to_surgery': Days from earliest imaging to surgery
+            
+    Raises:
+        ValueError: If patient not found in CSV
+    """
+    if csv_path is None:
+        csv_path = CLINICAL_DATA_CSV
+    
+    df = pd.read_csv(csv_path)
+    
+    # Find patient row
+    patient_row = df[df['Patient ID'] == patient_id]
+    
+    if len(patient_row) == 0:
+        raise ValueError(f"Patient {patient_id} not found in clinical data CSV")
+    
+    pfs = patient_row['Progression free survival [PFS] (days)'].values[0]
+    days_to_surgery = patient_row['Days from earliest imaging to surgery '].values[0]
+    
+    return {
+        'pfs': int(pfs),
+        'days_to_surgery': int(days_to_surgery)
+    }
+
+
+def get_patient_pfs(patient_id, csv_path=None):
+    """
+    Get the Progression Free Survival (PFS) in days for a patient.
+    
+    Note: PFS is measured from earliest imaging/diagnosis, not from surgery.
+    
+    Args:
+        patient_id: Patient ID string (e.g., "RHUH-0001")
+        csv_path: Path to clinical data CSV (defaults to CLINICAL_DATA_CSV)
+        
+    Returns:
+        int: PFS in days (from earliest imaging)
+    """
+    return get_patient_clinical_data(patient_id, csv_path)['pfs']
+
+
+def get_postop_time_days(patient_id, csv_path=None, postop_delay=POSTOP_SCAN_DELAY_DAYS):
+    """
+    Calculate the time points (in days) for post-operative modeling.
+    
+    For recurrence modeling, we use:
+    - t=0: Post-operative scan (baseline after surgery)
+    - t=recurrence_delta: Recurrence/follow-up scan
+    
+    Timeline:
+    - Day 0: Earliest imaging/diagnosis
+    - Day D: Surgery (D = "Days from earliest imaging to surgery")
+    - Day D+1: Post-op scan (~1 day after surgery, within 72 hours)
+    - Day PFS: Recurrence detected
+    
+    The time delta between post-op scan and recurrence is:
+        recurrence_delta = PFS - (D + postop_delay)
+    
+    Args:
+        patient_id: Patient ID string (e.g., "RHUH-0001")
+        csv_path: Path to clinical data CSV
+        postop_delay: Days between surgery and post-op scan (default: 1)
+        
+    Returns:
+        tuple: (t_postop, t_recurrence) in days, e.g., (0, 647)
+        
+    Example:
+        For RHUH-0001 with PFS=649 days, days_to_surgery=1:
+        - Surgery at day 1 from diagnosis
+        - Post-op scan at day 2 (1 day after surgery)
+        - Recurrence at day 649 from diagnosis
+        - Time delta = 649 - (1 + 1) = 647 days
+        - Returns: (0, 647)
+    """
+    clinical = get_patient_clinical_data(patient_id, csv_path)
+    pfs = clinical['pfs']
+    days_to_surgery = clinical['days_to_surgery']
+    
+    # Recurrence time relative to post-op scan
+    # Post-op scan is at day (days_to_surgery + postop_delay) from diagnosis
+    # Recurrence is at day PFS from diagnosis
+    t_recurrence = pfs - (days_to_surgery + postop_delay)
+    
+    return (0, t_recurrence)
 
 
 def segmentation_to_density(mask_array):
@@ -353,25 +463,39 @@ def get_collocation_points(domain_bounds, n_points=10000, device='cpu'):
 
 # --- Main execution example ---
 if __name__ == "__main__":
-    from data_analysis.visualize_dataset import (
-        visualize_dataset, visualize_single_timepoint, 
-        visualize_scan_vs_density, print_dataset_summary,
-        generate_all_visualizations
-    )
+    import sys
+    # Add parent directory to path for imports
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    
+    # from data_analysis.visualize_dataset import (
+    #     visualize_dataset, visualize_single_timepoint, 
+    #     visualize_scan_vs_density, print_dataset_summary,
+    #     generate_all_visualizations
+    # )
     
     DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
     PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
     
     # Use post-operative scans only for recurrence modeling
     INCLUDE_PREOP = False
-    TIME_DAYS = list(POSTOP_TIME_DAYS)  # (0, 60) days
+    
+    # Visualization toggle
+    VISUALIZE = True
     
     print("="*60)
     print("PINN Dataset Preparation")
     print("="*60)
     print(f"\nMode: {'Full timeline' if INCLUDE_PREOP else 'Post-op recurrence modeling'}")
-    print(f"Time points: {TIME_DAYS} days")
     print(f"Patients: {PATIENT_IDS}")
+    print(f"Visualization: {'Enabled' if VISUALIZE else 'Disabled'}")
+    
+    # Import visualization functions if needed
+    if VISUALIZE:
+        from data_analysis.visualize_dataset import (
+            visualize_dataset,
+            visualize_3d_tumor_evolution,
+            print_dataset_summary
+        )
     
     # Process each patient individually
     for pid in PATIENT_IDS:
@@ -380,7 +504,11 @@ if __name__ == "__main__":
         print('='*60)
         
         try:
-            data = load_patient_data(pid, DATASET_BASE, TIME_DAYS, include_preop=INCLUDE_PREOP)
+            # Get patient-specific time points from clinical data
+            time_days = get_postop_time_days(pid)
+            print(f"Time points: {time_days} days (from clinical data)")
+            
+            data = load_patient_data(pid, DATASET_BASE, time_days, include_preop=INCLUDE_PREOP)
             
             # Check if all files exist
             all_exist = all(
@@ -409,8 +537,27 @@ if __name__ == "__main__":
             print(f"  Time range: [{patient_dataset.coords[:, 3].min():.0f}, {patient_dataset.coords[:, 3].max():.0f}] days")
             print(f"  Memory usage: {patient_dataset.coords.nbytes / 1e6:.2f} MB (coords) + {patient_dataset.tumor_density.nbytes / 1e6:.2f} MB (density)")
             
+            # Visualize the processed data
+            if VISUALIZE:
+                print(f"\nGenerating visualizations for {pid}...")
+                output_dir = os.path.join(DATASET_BASE, pid, "visualizations")
+                os.makedirs(output_dir, exist_ok=True)
+                
+                # Print detailed summary
+                print_dataset_summary(patient_dataset)
+                
+                # Dataset overview visualization
+                visualize_dataset(patient_dataset, patient_id=pid, output_dir=output_dir)
+                
+                # 3D tumor evolution visualization
+                visualize_3d_tumor_evolution(patient_dataset, patient_id=pid, output_dir=output_dir)
+                
+                print(f"✓ Visualizations saved to {output_dir}")
+            
         except Exception as e:
             print(f"✗ Error processing {pid}: {e}")
+            import traceback
+            traceback.print_exc()
     
     print(f"\n{'='*60}")
     print("Dataset preparation complete!")
