@@ -450,12 +450,13 @@ def get_collocation_points(domain_bounds, n_points=10000, device='cpu'):
     Returns:
         Tensor of shape (n_points, 4) with (x, y, z, t) coordinates
     """
-    x = torch.rand(n_points) * (domain_bounds['x'][1] - domain_bounds['x'][0]) + domain_bounds['x'][0]
-    y = torch.rand(n_points) * (domain_bounds['y'][1] - domain_bounds['y'][0]) + domain_bounds['y'][0]
-    z = torch.rand(n_points) * (domain_bounds['z'][1] - domain_bounds['z'][0]) + domain_bounds['z'][0]
-    t = torch.rand(n_points) * (domain_bounds['t'][1] - domain_bounds['t'][0]) + domain_bounds['t'][0]
+    # Generate random points directly on target device to avoid CPU→GPU transfer
+    x = torch.rand(n_points, device=device) * (domain_bounds['x'][1] - domain_bounds['x'][0]) + domain_bounds['x'][0]
+    y = torch.rand(n_points, device=device) * (domain_bounds['y'][1] - domain_bounds['y'][0]) + domain_bounds['y'][0]
+    z = torch.rand(n_points, device=device) * (domain_bounds['z'][1] - domain_bounds['z'][0]) + domain_bounds['z'][0]
+    t = torch.rand(n_points, device=device) * (domain_bounds['t'][1] - domain_bounds['t'][0]) + domain_bounds['t'][0]
     
-    collocation = torch.stack([x, y, z, t], dim=1).to(device)
+    collocation = torch.stack([x, y, z, t], dim=1)
     collocation.requires_grad_(True)
     
     return collocation

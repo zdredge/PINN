@@ -25,7 +25,7 @@ import argparse
 DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
 
 # First three patients for Phase 1 tuning
-PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
+PATIENT_IDS = ["RHUH-0011", "RHUH-0012", "RHUH-0013", "RHUH-0014", "RHUH-0015"]
 
 # Expected registered files per patient
 REGISTERED_FILES = [

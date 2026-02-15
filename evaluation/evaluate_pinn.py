@@ -18,7 +18,7 @@ import os
 from monai.metrics import DiceMetric, SurfaceDistanceMetric
 
 from architectures.pinn_model import GliomaPINN, FisherKolmogorovPINN
-from training.train_pinn import load_checkpoint
+# from training.train_pinn import load_checkpoint
 from data_analysis.dataset_preparation import (
     load_patient_data, 
     segmentation_to_density,
@@ -307,23 +307,23 @@ if __name__ == "__main__":
     
     # Load trained model
     print(f"\nLoading model from {CHECKPOINT_PATH}...")
-    pinn = load_checkpoint(CHECKPOINT_PATH)
+    # pinn = load_checkpoint(CHECKPOINT_PATH)
     
-    print(f"\nEvaluation Settings:")
-    print(f"  Density threshold: {THRESHOLD}")
-    print(f"  Time points: {TIME_DAYS} days")
-    print(f"  Evaluating: Final timepoint only (t={TIME_DAYS[-1]} days)")
+    # print(f"\nEvaluation Settings:")
+    # print(f"  Density threshold: {THRESHOLD}")
+    # print(f"  Time points: {TIME_DAYS} days")
+    # print(f"  Evaluating: Final timepoint only (t={TIME_DAYS[-1]} days)")
     
-    # Evaluate each patient
-    all_metrics = []
+    # # Evaluate each patient
+    # all_metrics = []
     
-    for patient_id in PATIENT_IDS:
-        print(f"\nEvaluating {patient_id}...")
-        patient_metrics = evaluate_patient(
-            pinn, patient_id, DATASET_BASE, TIME_DAYS,
-            threshold=THRESHOLD, eval_final_only=True
-        )
-        all_metrics.extend(patient_metrics)
+    # for patient_id in PATIENT_IDS:
+    #     print(f"\nEvaluating {patient_id}...")
+    #     patient_metrics = evaluate_patient(
+    #         pinn, patient_id, DATASET_BASE, TIME_DAYS,
+    #         threshold=THRESHOLD, eval_final_only=True
+    #     )
+    #     all_metrics.extend(patient_metrics)
     
-    # Print summary
-    summary = print_evaluation_summary(all_metrics)
+    # # Print summary
+    # summary = print_evaluation_summary(all_metrics)
