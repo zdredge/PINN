@@ -9,8 +9,12 @@ comparisons.
 import numpy as np
 import SimpleITK as sitk
 import os
+import sys
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
+
+# Add parent directory to path for imports when running directly
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Import shared constants from data preparation module
 from data_analysis.dataset_preparation import (
@@ -574,3 +578,49 @@ def generate_all_visualizations(patient_id, dataset_base, dataset, time_days=Non
     visualize_scan_vs_density(patient_id, dataset_base, time_days, output_dir=output_dir)
     
     print(f"✓ Completed all visualizations for {patient_id}")
+
+
+# --- Main execution ---
+if __name__ == "__main__":
+    from data_analysis.dataset_preparation import load_patient_data, GliomaPINNDataset
+    
+    DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
+    PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
+    INCLUDE_PREOP = True  # Include pre-operative scan (3 time points)
+    
+    print(f"Dataset base: {DATASET_BASE}")
+    print(f"Patients to visualize: {PATIENT_IDS}")
+    print(f"Include pre-operative: {INCLUDE_PREOP}")
+    
+    # Track results
+    results = {"success": [], "failed": []}
+    
+    for patient_id in PATIENT_IDS:
+        print(f"\n{'='*70}")
+        print(f"Generating visualizations for: {patient_id}")
+        print(f"{'='*70}")
+        
+        try:
+            # Load patient data and create dataset
+            data = load_patient_data(patient_id, DATASET_BASE, DEFAULT_TIME_DAYS, include_preop=INCLUDE_PREOP)
+            dataset = GliomaPINNDataset(data)
+            
+            # Generate all visualizations
+            generate_all_visualizations(patient_id, DATASET_BASE, dataset, DEFAULT_TIME_DAYS)
+            results["success"].append(patient_id)
+            
+        except Exception as e:
+            print(f"✗ Error processing {patient_id}: {e}")
+            results["failed"].append(patient_id)
+    
+    # Print summary
+    print("\n" + "="*70)
+    print("VISUALIZATION SUMMARY")
+    print("="*70)
+    print(f"Successfully visualized: {len(results['success'])}/{len(PATIENT_IDS)}")
+    for p in results["success"]:
+        print(f"  ✓ {p}")
+    if results["failed"]:
+        print(f"\nFailed: {len(results['failed'])}/{len(PATIENT_IDS)}")
+        for p in results["failed"]:
+            print(f"  ✗ {p}")

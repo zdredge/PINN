@@ -216,7 +216,12 @@ if __name__ == "__main__":
     # --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---
     
     DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
-    PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
+    PATIENT_IDS = ["RHUH-0004", "RHUH-0005", "RHUH-0006", "RHUH-0007", "RHUH-0008",
+                   "RHUH-0009", "RHUH-0010", "RHUH-0011", "RHUH-0012", "RHUH-0013",
+                   "RHUH-0014", "RHUH-0015", "RHUH-0016", "RHUH-0017", "RHUH-0018",
+                   "RHUH-0019", "RHUH-0020", "RHUH-0021", "RHUH-0022", "RHUH-0023",
+                   "RHUH-0024", "RHUH-0025", "RHUH-0026", "RHUH-0027", "RHUH-0028",
+                   "RHUH-0029", "RHUH-0030", "RHUH-0031", "RHUH-0032", "RHUH-0033"]
     
     print(f"Dataset base: {DATASET_BASE}")
     print(f"Patients to process: {PATIENT_IDS}\n")
