@@ -10,7 +10,7 @@ Metrics tracked:
 - Normalized Surface Distance (NSD)
 - Training runtime (seconds)
 
-Evaluated on the first 3 patients (RHUH-0001, RHUH-0002, RHUH-0003)
+Evaluated on the first patient (RHUH-0001)
 at the final timepoint only (t=60 days).
 """
 
@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from torch.utils.data import DataLoader
 
-from architectures.pinn_model import GliomaPINN, FisherKolmogorovPINN
+from architectures.pinn_model import GliomaPINN, FisherKolmogorovPINN, compute_domain_bounds
 from data_analysis.dataset_preparation import (
     load_patient_data,
     GliomaPINNDataset,
@@ -48,7 +48,7 @@ HIDDEN_LAYERS_GRID = [3, 4, 5, 6, 7, 8]
 HIDDEN_NEURONS_GRID = [32, 64, 128, 256]
 
 # Patients to tune on
-PATIENT_IDS = ["RHUH-0001", "RHUH-0002", "RHUH-0003"]
+PATIENT_IDS = ["RHUH-0001"] # add whatever patients you want to tune
 
 # Dataset path
 DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
@@ -71,23 +71,6 @@ EVAL_THRESHOLD = 0.15
 # Output directory
 RESULTS_DIR = "./tuning/results"
 
-
-# =============================================================================
-# Helper: Compute Domain Bounds
-# =============================================================================
-
-def compute_domain_bounds(dataset):
-    """Compute spatial and temporal bounds from dataset."""
-    coords = dataset.coords  # GliomaPINNDataset uses 'coords' not 'coordinates'
-    
-    bounds = {
-        'x': (coords[:, 0].min(), coords[:, 0].max()),
-        'y': (coords[:, 1].min(), coords[:, 1].max()),
-        'z': (coords[:, 2].min(), coords[:, 2].max()),
-        't': (coords[:, 3].min(), coords[:, 3].max())
-    }
-    
-    return bounds
 
 
 # =============================================================================
