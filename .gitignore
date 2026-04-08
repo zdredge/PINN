@@ -26,10 +26,12 @@ checkpoints/
 
 # Generated outputs
 results/
+tuning/results/
 *.png
 *.jpg
 *.jpeg
 *.gif
+*.csv
 
 # IDE
 .vscode/
