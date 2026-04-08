@@ -21,8 +21,12 @@ import itertools
 import pandas as pd
 import numpy as np
 import torch
+import torch.amp
 from datetime import datetime
 from tqdm import tqdm
+
+# Enable cuDNN auto-tuning for faster convolutions
+torch.backends.cudnn.benchmark = True
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -54,11 +58,11 @@ PATIENT_IDS = ["RHUH-0001"] # add whatever patients you want to tune
 DATASET_BASE = "./RHUH-GBM/PKG - RHUH-GBM-nii-v1/RHUH-GBM_nii_v1"
 
 # Training parameters (fixed for phase 1)
-EPOCHS = 1000
+EPOCHS = 200  # Reduced for faster tuning
 LEARNING_RATE = 1e-3
 LAMBDA_DATA = 1.0
 LAMBDA_PHYSICS = 1.0  # Updated default
-N_COLLOCATION = 20000  # Updated default
+N_COLLOCATION = 5000
 BATCH_SIZE = 4096
 
 # Early stopping parameters
@@ -70,7 +74,38 @@ EVAL_THRESHOLD = 0.15
 
 # Output directory
 RESULTS_DIR = "./tuning/results"
+MODELS_DIR = "./tuning/results/models"
+CUMULATIVE_CSV = "./tuning/results/phase1_results_all.csv"
 
+
+
+# =============================================================================
+# Helper: Load Existing Best Scores
+# =============================================================================
+
+def load_existing_best_scores():
+    """
+    Load existing best Dice scores per patient from cumulative CSV.
+    
+    Returns:
+        dict: {patient_id: best_dice_score} for all patients with prior results
+    """
+    best_scores = {}
+    
+    if os.path.exists(CUMULATIVE_CSV):
+        try:
+            df = pd.read_csv(CUMULATIVE_CSV)
+            if 'dice' in df.columns and 'patient_id' in df.columns:
+                # Get best Dice per patient
+                for patient_id in df['patient_id'].unique():
+                    patient_df = df[df['patient_id'] == patient_id]
+                    valid_dice = patient_df['dice'].dropna()
+                    if len(valid_dice) > 0:
+                        best_scores[patient_id] = valid_dice.max()
+        except Exception as e:
+            print(f"Warning: Could not load existing results: {e}")
+    
+    return best_scores
 
 
 # =============================================================================
@@ -150,6 +185,10 @@ def train_with_early_stopping(
     # Create model
     model = GliomaPINN(hidden_layers=hidden_layers, hidden_neurons=hidden_neurons)
     
+    # Note: torch.compile is disabled because PINNs require create_graph=True
+    # for physics loss (second-order derivatives), which is incompatible with
+    # compiled models' donated buffer optimization.
+    
     # Create PINN trainer
     pinn = FisherKolmogorovPINN(
         model=model,
@@ -167,6 +206,9 @@ def train_with_early_stopping(
     optimizer = pinn.get_optimizer(lr=lr, include_pde_params=True)
     scheduler = pinn.get_scheduler(optimizer, step_size=1000, gamma=0.9)
     
+    # Mixed precision scaler
+    scaler = torch.amp.GradScaler('cuda', enabled=(device == 'cuda'))
+    
     # Early stopping
     early_stopping = EarlyStopping(patience=patience, min_delta=min_delta)
     
@@ -183,19 +225,37 @@ def train_with_early_stopping(
         epoch_total_loss = 0.0
         n_batches = 0
         
+        # Generate fresh collocation points each epoch (random sampling)
+        collocation = get_collocation_points(bounds, n_collocation, device)
+        
+        # Compute physics loss every N batches for efficiency
+        PHYSICS_EVERY_N = 10
+        
         for batch_coords, batch_density in dataloader:
-            batch_coords = batch_coords.to(device)
-            batch_density = batch_density.to(device)
+            batch_coords = batch_coords.to(device, non_blocking=True)
+            batch_density = batch_density.to(device, non_blocking=True)
             
-            collocation = get_collocation_points(bounds, n_collocation, device)
+            optimizer.zero_grad(set_to_none=True)
             
-            optimizer.zero_grad()
-            total_loss, data_loss, physics_loss = pinn.total_loss(
-                batch_coords, batch_density, collocation
-            )
-            total_loss.backward()
+            # Mixed precision forward pass
+            with torch.amp.autocast('cuda', enabled=(device == 'cuda')):
+                # Compute data loss every batch
+                data_loss = pinn.data_loss(batch_coords, batch_density)
+                
+                # Compute physics loss every N batches (expensive operation)
+                if n_batches % PHYSICS_EVERY_N == 0:
+                    physics_loss = pinn.physics_loss(collocation)
+                    # Scale physics by N since we compute it less frequently  
+                    total_loss = lambda_data * data_loss + lambda_physics * physics_loss * PHYSICS_EVERY_N
+                else:
+                    total_loss = lambda_data * data_loss
+            
+            # Scaled backward pass and optimizer step
+            scaler.scale(total_loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(pinn.model.parameters(), max_norm=1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             
             epoch_total_loss += total_loss.item()
             n_batches += 1
@@ -249,7 +309,15 @@ def run_trial(
         include_preop=False
     )
     dataset = GliomaPINNDataset(data)
-    dataloader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
+    dataloader = DataLoader(
+        dataset, 
+        batch_size=BATCH_SIZE, 
+        shuffle=True, 
+        num_workers=4,
+        pin_memory=True,
+        persistent_workers=False,
+        prefetch_factor=2
+    )
     
     # Train with timing
     start_time = time.perf_counter()
@@ -288,7 +356,7 @@ def run_trial(
         'epochs_trained': epochs_trained,
         'early_stopped': early_stopped,
         'runtime_seconds': runtime_seconds
-    }
+    }, pinn
 
 
 # =============================================================================
@@ -314,6 +382,14 @@ def run_grid_search():
     
     # Create results directory
     os.makedirs(RESULTS_DIR, exist_ok=True)
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    
+    # Load existing best scores per patient
+    existing_best_scores = load_existing_best_scores()
+    if existing_best_scores:
+        print(f"\nLoaded existing best scores for {len(existing_best_scores)} patient(s)")
+        for pid, score in existing_best_scores.items():
+            print(f"  {pid}: DSC={score:.4f}")
     
     # Generate all configurations
     configs = list(itertools.product(PATIENT_IDS, HIDDEN_LAYERS_GRID, HIDDEN_NEURONS_GRID))
@@ -330,6 +406,12 @@ def run_grid_search():
     # Results storage
     results = []
     
+    # Track best model per patient: {patient_id: {'dice': score, 'pinn': model, 'config': dict}}
+    best_per_patient = {}
+    # Initialize with existing best scores (models will be updated only if we beat them)
+    for pid, score in existing_best_scores.items():
+        best_per_patient[pid] = {'dice': score, 'pinn': None, 'config': None}
+    
     # Progress bar for overall grid search
     pbar = tqdm(configs, desc="Grid Search", unit="trial")
     
@@ -340,13 +422,25 @@ def run_grid_search():
         )
         
         try:
-            trial_result = run_trial(
+            trial_result, pinn = run_trial(
                 patient_id=patient_id,
                 hidden_layers=hidden_layers,
                 hidden_neurons=hidden_neurons,
                 device=device
             )
             results.append(trial_result)
+            
+            # Track best model per patient by Dice score
+            pid = trial_result['patient_id']
+            current_dice = trial_result['dice']
+            
+            # Check if this beats existing best for this patient
+            if pid not in best_per_patient or current_dice > best_per_patient[pid]['dice']:
+                best_per_patient[pid] = {
+                    'dice': current_dice,
+                    'pinn': pinn,
+                    'config': trial_result
+                }
             
             # Log result
             pbar.set_postfix({
@@ -374,15 +468,56 @@ def run_grid_search():
     # Convert to DataFrame
     df = pd.DataFrame(results)
     
-    # Save results
+    # Add timestamp column to track when each trial was run
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    df['run_timestamp'] = timestamp
+    
+    # Save timestamped backup
     csv_path = os.path.join(RESULTS_DIR, f"phase1_results_{timestamp}.csv")
     df.to_csv(csv_path, index=False)
-    print(f"\nResults saved to: {csv_path}")
+    print(f"\nRun results saved to: {csv_path}")
     
-    # Also save as latest
+    # Append to cumulative CSV (or create if doesn't exist)
+    if os.path.exists(CUMULATIVE_CSV):
+        existing_df = pd.read_csv(CUMULATIVE_CSV)
+        combined_df = pd.concat([existing_df, df], ignore_index=True)
+    else:
+        combined_df = df
+    combined_df.to_csv(CUMULATIVE_CSV, index=False)
+    print(f"Cumulative results updated: {CUMULATIVE_CSV} ({len(combined_df)} total trials)")
+    
+    # Also save as latest (this run only)
     latest_path = os.path.join(RESULTS_DIR, "phase1_results_latest.csv")
     df.to_csv(latest_path, index=False)
+    
+    # Save best model per patient (only if we have a new best)
+    models_saved = 0
+    for pid, data in best_per_patient.items():
+        if data['pinn'] is not None:  # Only save if we trained a new best this run
+            model_path = os.path.join(MODELS_DIR, f"{pid}_best.pt")
+            
+            # Get the underlying model (unwrap if compiled)
+            model_to_save = data['pinn'].model
+            if hasattr(model_to_save, '_orig_mod'):
+                model_to_save = model_to_save._orig_mod
+            
+            checkpoint = {
+                'model_state_dict': model_to_save.state_dict(),
+                'patient_id': pid,
+                'hidden_layers': data['config']['hidden_layers'],
+                'hidden_neurons': data['config']['hidden_neurons'],
+                'D': data['pinn'].D.item() if hasattr(data['pinn'].D, 'item') else data['pinn'].D,
+                'rho': data['pinn'].rho.item() if hasattr(data['pinn'].rho, 'item') else data['pinn'].rho,
+                'dice': data['config']['dice'],
+                'nsd': data['config']['nsd'],
+                'run_timestamp': timestamp,
+            }
+            torch.save(checkpoint, model_path)
+            models_saved += 1
+            print(f"Best model for {pid} saved: {model_path} (DSC={data['dice']:.4f})")
+    
+    if models_saved == 0:
+        print("No models improved upon existing bests - no models saved this run.")
     
     # Print summary
     print_summary(df)
